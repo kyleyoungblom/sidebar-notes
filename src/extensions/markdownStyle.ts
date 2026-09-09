@@ -215,6 +215,22 @@ class CheckboxWidget extends WidgetType {
   }
 }
 
+// ─── Bullet widget ──────────────────────────────────────────────────────────
+// Renders a * list marker as a proper bullet. Only * lists get this treatment;
+// - and + stay raw text (plain - lines double as freeform dashes/tasks).
+
+class BulletWidget extends WidgetType {
+  toDOM() {
+    const span = document.createElement('span');
+    span.className = 'md-bullet';
+    span.textContent = '•';
+    return span;
+  }
+  eq() {
+    return true;
+  }
+}
+
 // ─── Collapse caret widget ──────────────────────────────────────────────────
 // Decorative caret shown on divider lines. Renders via position:absolute CSS
 // so it doesn't affect CM6 text measurement. No click handler yet.
@@ -858,6 +874,22 @@ function buildDecorations(view: EditorView): DecorationSet {
         // skip over it.  The visual divider is rendered via CSS ::after.
         if (type === 'HorizontalRule') {
           return false; // All divider rendering handled in divider scan below
+        }
+
+        // ── Bullet list markers (* only) ──────────────────────────
+        if (type === 'ListMark') {
+          if (doc.sliceString(node.from, node.to) !== '*') return;
+          const line = doc.lineAt(node.from);
+          // Task/callout lines are owned by the checkbox widget — their
+          // replace range covers the list mark, so decorating it too would
+          // create overlapping replaces.
+          if (/^\s*[-*+]\s\[[ xX\-?!*=]\]\s/.test(line.text)) return;
+          if (!cursorInRange(view, node.from, node.to)) {
+            decorations.push(
+              Decoration.replace({ widget: new BulletWidget() }).range(node.from, node.to)
+            );
+          }
+          return;
         }
 
         // ── Task list items ───────────────────────────────────────

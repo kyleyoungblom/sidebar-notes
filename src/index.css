@@ -30,11 +30,17 @@ input { font: inherit; border: none; outline: none; }
 }
 ::-webkit-scrollbar-thumb {
   /* 3px transparent border + padding-box clip = slim 4px pill with a hover
-     target the full 10px wide */
-  background: color-mix(in srgb, var(--text-muted) 30%, transparent);
+     target the full 10px wide. Invisible until the scroll container is
+     hovered — approximates the auto-hide behavior of overlay scrollbars,
+     which ::-webkit-scrollbar styling opts us out of. */
+  background: transparent;
   background-clip: padding-box;
   border: 3px solid transparent;
   border-radius: 5px;
+}
+:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-muted) 30%, transparent);
+  background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: color-mix(in srgb, var(--text-muted) 55%, transparent);
@@ -1108,7 +1114,15 @@ input { font: inherit; border: none; outline: none; }
   position: relative;
 }
 
-/* Override CodeMirror styles to fill the space */
+/* Override CodeMirror styles to fill the space.
+   The ReactCodeMirror wrapper div (.cm-theme*) sets no width of its own, and
+   .editor-body is display:flex — without an explicit flex it shrink-wraps to
+   the widest line, leaving dead space (and a misplaced scrollbar) when the
+   panel is wider than the note's content. */
+.editor-body > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .editor-body .cm-editor {
   height: 100%;
   width: 100%;
@@ -1505,6 +1519,11 @@ input { font: inherit; border: none; outline: none; }
 }
 .md-task-wontdo {
   text-decoration: line-through;
+}
+
+/* Bullet — rendered * list marker */
+.md-bullet {
+  color: var(--text-muted);
 }
 
 /* ─── Settings ───────────────────────────────────────────────────────────────── */
