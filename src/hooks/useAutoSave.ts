@@ -3,6 +3,7 @@ import { useStore } from '../store';
 import { useNotes } from './useNotes';
 
 const DEBOUNCE_MS = 800;
+const MAX_WAIT_MS = 5000;
 
 export function useAutoSave(path: string | null, content: string) {
   const { saveNote } = useNotes();
@@ -22,6 +23,8 @@ export function useAutoSave(path: string | null, content: string) {
   activePathRef.current = path;
 
   const dirtyRef = useRef(false);
+  // When the current unsaved run of edits started (for MAX_WAIT_MS).
+  const dirtySinceRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!path) return;
@@ -42,13 +45,18 @@ export function useAutoSave(path: string | null, content: string) {
     // Only arm the debounce timer when content is dirty (avoids spurious
     // writes on note load). The timer uses contentRef.current to capture
     // the most recent content at the moment it fires.
+    // MAX_WAIT_MS caps how long continuous typing can defer a save, since each
+    // keystroke resets the debounce.
     let timer: ReturnType<typeof setTimeout> | null = null;
     if (contentDirty) {
+      if (dirtySinceRef.current === null) dirtySinceRef.current = Date.now();
+      const untilMax = dirtySinceRef.current + MAX_WAIT_MS - Date.now();
       timer = setTimeout(() => {
         saveNote(capturedPath, contentRef.current);
         useStore.getState().setContentDirty(false);
         dirtyRef.current = false;
-      }, DEBOUNCE_MS);
+        dirtySinceRef.current = null;
+      }, Math.max(0, Math.min(DEBOUNCE_MS, untilMax)));
     }
 
     return () => {
@@ -58,22 +66,35 @@ export function useAutoSave(path: string | null, content: string) {
       // cleanup runs. A mismatch means the user just switched notes.
       const switching = activePathRef.current !== capturedPath;
 
-      if (dirtyRef.current) {
-        // Save using capturedContent (closure snapshot from effect registration
-        // time) — NOT contentRef.current, which the render body has already
-        // updated to the new note's content before this cleanup runs.
+      // Only flush immediately on a note switch. A same-note content change
+      // must NOT save here: this cleanup runs on every keystroke, and saving
+      // (write_note + loadNotes) per keystroke made typing lag. The next
+      // effect re-arms the debounce (contentDirty is still true), and the
+      // unmount effect below flushes if the editor goes away.
+      if (switching && dirtyRef.current) {
+        // capturedContent is the closure snapshot for the OLD note —
+        // contentRef.current has already been updated to the new note's content.
         saveNote(capturedPath, capturedContent);
         dirtyRef.current = false;
-        if (switching) {
-          useStore.getState().setContentDirty(false);
-        }
-        // When not switching (same-note content change), intentionally do NOT
-        // reset contentDirty — the onChange handler already set it true for the
-        // new keystroke, and the next effect needs to see it to arm a fresh
-        // debounce timer.
+        dirtySinceRef.current = null;
+        useStore.getState().setContentDirty(false);
       }
     };
   }, [content, path]);
+
+  // Flush pending edits when the editor unmounts (e.g. switching to settings).
+  // On unmount the refs still hold this note's path and latest content.
+  useEffect(() => {
+    return () => {
+      if (dirtyRef.current && activePathRef.current) {
+        saveNote(activePathRef.current, contentRef.current);
+        dirtyRef.current = false;
+        dirtySinceRef.current = null;
+        useStore.getState().setContentDirty(false);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Immediate save for color changes (no debounce — metadata only)
   useEffect(() => {
