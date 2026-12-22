@@ -1452,6 +1452,15 @@ input { font: inherit; border: none; outline: none; }
 
 /* (Collapsed content is hidden via Decoration.replace, not CSS) */
 
+/* Task lines: hanging indent so wrapped text aligns under the first line's
+   text (past the checkbox) rather than wrapping back under the checkbox.
+   First line stays aligned with other content: 6px is CM6's default
+   .cm-line left padding, and the 20px pull-back equals the checkbox width. */
+.cm-line.md-task-line {
+  padding-left: 28px;
+  text-indent: -22px;
+}
+
 /* Checkboxes */
 .md-checkbox {
   display: inline-flex;
@@ -1484,6 +1493,12 @@ input { font: inherit; border: none; outline: none; }
   border-color: var(--text-muted);
   color: #fff;
   font-size: 10px;
+}
+/* Waiting on someone else: half-filled box, no glyph. The hard-stop gradient
+   splits the inner box down the middle — solid left, empty right. */
+.md-checkbox--paused .md-checkbox-box {
+  border-color: #5b87d6;
+  background: linear-gradient(to right, #5b87d6 50%, transparent 50%);
 }
 /* Callout states: outlined box, glyph in the state's colour (distinct from the
    filled checked/won't-do boxes). Annotations, not to-dos — not clickable.

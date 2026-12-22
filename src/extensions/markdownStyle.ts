@@ -84,11 +84,11 @@ function moveCompletedToBottom(view: EditorView, lineNum: number): boolean {
   // Only move if this line is now a checked task
   if (!/^\s*[-*+]\s\[[xX]\]/.test(line.text)) return false;
 
-  // Find the end of the contiguous task block (checked, unchecked, or won't-do)
+  // Find the end of the contiguous task block (checked, unchecked, waiting, or won't-do)
   let lastTaskLine = lineNum;
   for (let ln = lineNum + 1; ln <= doc.lines; ln++) {
     const l = doc.line(ln);
-    if (/^\s*[-*+]\s\[[ xX\-]\]/.test(l.text)) {
+    if (/^\s*[-*+]\s\[[ xX\-\/]\]/.test(l.text)) {
       lastTaskLine = ln;
     } else {
       break;
@@ -117,12 +117,12 @@ function moveCompletedToBottom(view: EditorView, lineNum: number): boolean {
   let cursorOffset = 0;
   let offset = 0;
   for (const lt of linesBetween) {
-    const pm = lt.match(/^(\s*[-*+]\s\[[ \-]\]\s?)/); // unchecked or won't-do (not checked)
+    const pm = lt.match(/^(\s*[-*+]\s\[[ \-\/]\]\s?)/); // unchecked, waiting or won't-do (not checked)
     if (pm) {
       cursorOffset = offset + pm[0].length;
       break;
     }
-    const anyPm = lt.match(/^(\s*[-*+]\s\[[ xX\-]\]\s?)/);
+    const anyPm = lt.match(/^(\s*[-*+]\s\[[ xX\-\/]\]\s?)/);
     if (anyPm) {
       cursorOffset = offset + anyPm[0].length;
     }
@@ -136,7 +136,7 @@ function moveCompletedToBottom(view: EditorView, lineNum: number): boolean {
   return true;
 }
 
-type CheckboxState = 'unchecked' | 'checked' | 'wontdo' | 'question' | 'important' | 'star' | 'note';
+type CheckboxState = 'unchecked' | 'checked' | 'paused' | 'wontdo' | 'question' | 'important' | 'star' | 'note';
 
 // Tiny document icon for the note callout (no cross-platform text glyph exists).
 const NOTE_ICON_SVG = `<svg width="9" height="11" viewBox="0 0 9 11" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -149,6 +149,7 @@ const NOTE_ICON_SVG = `<svg width="9" height="11" viewBox="0 0 9 11" fill="none"
 const CHECKBOX_APPEARANCE: Record<CheckboxState, { cls: string; glyph: string; svg?: string }> = {
   unchecked: { cls: '',                     glyph: ''  },
   checked:   { cls: 'md-checkbox--checked',   glyph: '✓' },
+  paused:    { cls: 'md-checkbox--paused',    glyph: ''  },
   wontdo:    { cls: 'md-checkbox--wontdo',    glyph: '—' },
   question:  { cls: 'md-checkbox--question',  glyph: '?' },
   important: { cls: 'md-checkbox--important', glyph: '!' },
@@ -165,6 +166,7 @@ const CALLOUT_STATES = new Set<CheckboxState>(['question', 'important', 'star', 
 // CHECKBOX_APPEARANCE above, and a `.md-checkbox--<cls>` rule in index.css.
 const EXTENDED_TASK_MARKERS: Record<string, { state: CheckboxState; strike: boolean }> = {
   '-': { state: 'wontdo',    strike: true  },
+  '/': { state: 'paused',    strike: false },
   '?': { state: 'question',  strike: false },
   '!': { state: 'important', strike: false },
   '*': { state: 'star',      strike: false },
@@ -189,16 +191,17 @@ class CheckboxWidget extends WidgetType {
     span.appendChild(box);
     // Callouts (?, !, *, =) are annotations, not to-dos — no click behavior.
     if (CALLOUT_STATES.has(this.state)) return span;
-    // Click cycles the standard states (unchecked → checked → won't do → unchecked).
+    // Click cycles the standard states (unchecked → checked → waiting → won't do → unchecked).
     span.addEventListener('mousedown', (e) => {
       e.preventDefault();
       const line = view.state.doc.lineAt(this.pos);
       const text = line.text;
-      const match = text.match(/^(\s*[-*+]\s)\[[ xX\-]\]/);
+      const match = text.match(/^(\s*[-*+]\s)\[[ xX\-\/]\]/);
       if (match) {
         const from = line.from + match[1].length;
         const next = this.state === 'unchecked' ? '[x]'
-                   : this.state === 'checked' ? '[-]'
+                   : this.state === 'checked' ? '[/]'
+                   : this.state === 'paused' ? '[-]'
                    : '[ ]'; // wontdo → unchecked
         view.dispatch({ changes: { from, to: from + 3, insert: next } });
         // Move to bottom of task block when it becomes checked
@@ -917,12 +920,12 @@ function buildDecorations(view: EditorView): DecorationSet {
     });
   }
 
-  // ── Extended task markers ([-], [?], [!], [*], [=]): not recognized by the
+  // ── Extended task markers ([-], [/], [?], [!], [*], [=]): not recognized by the
   //    Lezer parser (it handles [ ] and [x]), so we scan visible lines manually.
   for (const { from, to } of view.visibleRanges) {
     for (let pos = from; pos < to;) {
       const line = doc.lineAt(pos);
-      const match = line.text.match(/^(\s*)([-*+]\s)\[([-?!*=])\](\s)/);
+      const match = line.text.match(/^(\s*)([-*+]\s)\[([-\/?!*=])\](\s)/);
       const info = match ? EXTENDED_TASK_MARKERS[match[3]] : undefined;
       if (match && info) {
         const markerStart = line.from + match[1].length + match[2].length;
@@ -942,6 +945,21 @@ function buildDecorations(view: EditorView): DecorationSet {
             Decoration.line({ class: 'md-task-wontdo' }).range(line.from)
           );
         }
+      }
+      pos = line.to + 1;
+    }
+  }
+
+  // ── Task-line hanging indent: wrapped lines align under the first line's
+  //    text (past the checkbox) instead of wrapping back under the checkbox.
+  //    Applies to every task state ([ ] [x] [-] [/] [?] [!]); CSS does the work.
+  for (const { from, to } of view.visibleRanges) {
+    for (let pos = from; pos < to;) {
+      const line = doc.lineAt(pos);
+      if (/^\s*[-*+]\s\[[ xX/\-?!]\]\s/.test(line.text)) {
+        decorations.push(
+          Decoration.line({ class: 'md-task-line' }).range(line.from)
+        );
       }
       pos = line.to + 1;
     }
@@ -1157,6 +1175,15 @@ function toggleTask(view: EditorView): boolean {
         changes.push({ from: start, to: start + 3, insert: '[ ]' });
       }
     }
+    // Waiting task: the thing you were blocked on landed — mark it done
+    else if (/^\s*[-*+]\s\[\/\]\s/.test(text)) {
+      const match = text.match(/^(\s*[-*+]\s)\[\/\](\s)/);
+      if (match) {
+        const start = line.from + match[1].length;
+        changes.push({ from: start, to: start + 3, insert: '[x]' });
+        becameChecked = true;
+      }
+    }
     // Unchecked task: cycle to checked
     else if (/^\s*[-*+]\s\[\s\]\s/.test(text)) {
       const match = text.match(/^(\s*[-*+]\s)\[ \](\s)/);
@@ -1215,8 +1242,8 @@ function continueList(view: EditorView): boolean {
     const line = state.doc.lineAt(range.head);
     const text = line.text;
 
-    // Match list prefixes: "- [ ] ", "- [x] ", "- [-] ", "- [?] ", "- ", "* ", "+ ", "1. ", "2. " etc.
-    const taskMatch = text.match(/^(\s*)([-*+])\s\[([ xX\-?!*=])\]\s(.*)$/);
+    // Match list prefixes: "- [ ] ", "- [x] ", "- [-] ", "- [/] ", "- [?] ", "- ", "* ", "+ ", "1. ", "2. " etc.
+    const taskMatch = text.match(/^(\s*)([-*+])\s\[([ xX\-\/?!*=])\]\s(.*)$/);
     const bulletMatch = text.match(/^(\s*)([-*+])\s(.*)$/);
     const orderedMatch = text.match(/^(\s*)(\d+)\.\s(.*)$/);
 
@@ -1325,7 +1352,7 @@ const snapCursorPastCheckbox = EditorState.transactionFilter.of((tr) => {
 
     const line = doc.lineAt(range.head);
     const text = line.text;
-    const match = text.match(/^(\s*)([-*+]\s\[[ xX\-]\]\s)/);
+    const match = text.match(/^(\s*)([-*+]\s\[[ xX\-\/]\]\s)/);
     if (match) {
       const indentLen = match[1].length;
       const prefixEnd = line.from + indentLen + match[2].length;

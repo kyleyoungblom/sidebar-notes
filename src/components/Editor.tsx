@@ -364,7 +364,7 @@ export function Editor({ pinned, togglePin, onToggleDebugDrawer }: { pinned: boo
     // If first line is a checkbox, place cursor after the prefix
     const firstLineEnd = content.indexOf('\n');
     const firstLine = firstLineEnd >= 0 ? content.slice(0, firstLineEnd) : content;
-    const match = firstLine.match(/^(\s*)([-*+]\s\[[ xX\-]\]\s)/);
+    const match = firstLine.match(/^(\s*)([-*+]\s\[[ xX\-\/]\]\s)/);
     if (match) {
       const pos = match[1].length + match[2].length;
       return EditorSelection.cursor(pos);
